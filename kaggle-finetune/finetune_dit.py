@@ -10,6 +10,7 @@ It uses:
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -150,17 +151,34 @@ def fetch_pretrained() -> str:
     return str(target)
 
 
+def restore_previous(exp_name: str) -> None:
+    """Resume from a checkpoint exposed by a previous kernel source, if any."""
+    candidates = list(Path("/kaggle/input").rglob(f"{exp_name}/model_last.pt"))
+    if not candidates:
+        print("no previous checkpoint for", exp_name)
+        return
+    target = REPO / "ckpts/vc" / exp_name / "model_last.pt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(candidates[0], target)
+    print("resuming from", candidates[0])
+
+
 def main() -> int:
     install()
     extract_features()
     clone_repo()
     patch_sources()
+    exp_name = os.environ.get("EXP_NAME", "meanvc2_48k_v1")
+    restore_previous(exp_name)
     pretrained = fetch_pretrained()
     os.environ["PRETRAINED_CKPT"] = pretrained
     os.environ["WANDB_MODE"] = "offline"
     os.environ["PYTHONPATH"] = str(REPO) + ":" + os.environ.get("PYTHONPATH", "")
 
-    # Small but real fine-tune. 64 utterances, 12-frame chunks, 128-bin mel.
+    # Real 48k fine-tune of the 16k DiT trunk, 128-bin mel, 5.33 ms frames.
+    batch_size = os.environ.get("BATCH_SIZE", "8")
+    max_len = os.environ.get("MAX_LEN", "640")
+    epochs = os.environ.get("EPOCHS", "32")
     command = [
         "accelerate", "launch",
         "--num_processes", "1",
@@ -173,16 +191,16 @@ def main() -> int:
         "--feature-list", "bn mel xvector",
         "--additional-feature-list", "inputs_length",
         "--feature-pad-values", "0. -1.0 0.",
-        "--batch-size", os.environ.get("BATCH_SIZE", "4"),
-        "--max-len", os.environ.get("MAX_LEN", "500"),
-        "--epochs", os.environ.get("EPOCHS", "12"),
+        "--batch-size", batch_size,
+        "--max-len", max_len,
+        "--epochs", epochs,
         "--learning-rate", os.environ.get("LR", "1e-4"),
-        "--num-warmup-updates", "10",
-        "--save-per-updates", "25",
-        "--last-per-steps", "25",
-        "--grad-accumulation-steps", "1",
+        "--num-warmup-updates", os.environ.get("WARMUP", "200"),
+        "--save-per-updates", os.environ.get("SAVE_EVERY", "2400"),
+        "--last-per-steps", os.environ.get("LAST_EVERY", "3200"),
+        "--grad-accumulation-steps", os.environ.get("GRAD_ACCUM", "2"),
         "--max-grad-norm", "1.0",
-        "--num-workers", "2",
+        "--num-workers", os.environ.get("NUM_WORKERS", "4"),
         "--flow-ratio", "0.75",
         "--cfg-ratio", "0.2",
         "--cfg-scale", "2.0",
@@ -194,14 +212,32 @@ def main() -> int:
         "--resumable-with-seed", "666",
         "--reset-lr", "0",
         "--grad-ckpt", "0",
-        "--exp-name", "meanvc2_48k_smoke",
+        "--exp-name", exp_name,
         "--result-dir", str(WORK / "results"),
     ]
     run(command, cwd=REPO)
-    checkpoint_dir = REPO / "ckpts/vc/meanvc2_48k_smoke"
+    checkpoint_dir = REPO / "ckpts/vc" / exp_name
     print("checkpoint dir:", checkpoint_dir)
     if checkpoint_dir.exists():
-        shutil.copytree(checkpoint_dir, WORK / "meanvc2_48k_smoke", dirs_exist_ok=True)
+        # Keep one resumable checkpoint; numbered snapshots would waste the
+        # kernel output quota.
+        for path in checkpoint_dir.glob("model_*.pt"):
+            if path.name != "model_last.pt":
+                path.unlink()
+        shutil.copytree(checkpoint_dir, WORK / exp_name, dirs_exist_ok=True)
+        config = {
+            "exp_name": exp_name,
+            "batch_size": batch_size,
+            "max_len": max_len,
+            "epochs": epochs,
+            "mel": "48k 128 bins hop 256",
+            "data": "VCTK 48k + Common Voice FR 48k",
+        }
+        (WORK / exp_name / "train_config.json").write_text(json.dumps(config, indent=2),
+                                                           encoding="utf-8")
+    # Leave only the checkpoint in the kernel output mount.
+    shutil.rmtree(WORK / "features", ignore_errors=True)
+    shutil.rmtree(REPO, ignore_errors=True)
     return 0
 
 

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Kaggle CPU: build MeanVC2 48k training features from VCTK + French.
 
-For a small subset:
+Produces, for a larger subset:
   - 16 kHz mono WAV for BN and speaker encoder;
   - BN .npy (40 ms) via MeanVC2 fastu2pp_80ms;
   - xvector .npy (256) via the MeanVC2 speaker encoder ONNX;
-  - 48 kHz 128-bin mel .npy (hop 256) via Vocos feature extractor;
+  - 48 kHz 128-bin mel .npy (hop 256) via the Vocos feature extractor;
+  - global z-score mel stats, then mel normalized to mean 0 / std 1;
   - train.list for the MeanVC2 trainer.
 
-Outputs /kaggle/working/features.zip. No model training here.
+Outputs /kaggle/working/features.zip, mel_stats.json, manifest.json and one
+Vocos sanity WAV. No model training here.
 """
 from __future__ import annotations
 
@@ -18,12 +20,14 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections import defaultdict
 from pathlib import Path
 
 WORK = Path("/kaggle/working")
 FEAT = WORK / "features"
 INPUT = Path("/kaggle/input")
-LIMIT = int(os.environ.get("LIMIT", "64"))
+LIMIT_EN = int(os.environ.get("LIMIT_EN", "800"))
+LIMIT_FR = int(os.environ.get("LIMIT_FR", "1600"))
 
 
 def run(command):
@@ -38,9 +42,10 @@ def install():
 
 
 def find_audio():
+    """Collect VCTK + French paths, then sample them without clustering."""
     vctk, french = [], []
-    stop = False
     for root, _dirs, files in os.walk(INPUT):
+        root_l = root.lower()
         for name in files:
             if not name.lower().endswith((".wav", ".flac", ".mp3")):
                 continue
@@ -48,19 +53,39 @@ def find_audio():
             text = str(path).lower()
             if "vctk" in text or "wav48" in text:
                 vctk.append(path)
-            elif ("common_voice_fr" in text or "common-voice" in text
-                  or "french" in text or "/fr/" in text):
+            elif ("common_voice_fr" in text or "common-voice" in root_l
+                  or "french" in root_l or "/fr/" in text):
                 french.append(path)
-            if len(vctk) >= LIMIT and len(french) >= LIMIT:
-                stop = True
-                break
-        if stop:
+    print("found vctk=", len(vctk), "french=", len(french))
+
+    # VCTK: round-robin over speaker folders so we do not take 800 files
+    # from the first three speakers.
+    by_speaker = defaultdict(list)
+    for path in sorted(set(vctk)):
+        by_speaker[path.parent.name].append(path)
+    speakers = sorted(by_speaker)
+    chosen_en = []
+    rank = 0
+    while len(chosen_en) < LIMIT_EN:
+        added = False
+        for speaker in speakers:
+            files = by_speaker[speaker]
+            if rank < len(files):
+                chosen_en.append(files[rank])
+                added = True
+                if len(chosen_en) >= LIMIT_EN:
+                    break
+        if not added:
             break
-    half = max(1, LIMIT // 2)
-    chosen = vctk[:half] + french[:half]
-    if len(chosen) < LIMIT:
-        chosen += [p for p in vctk[half:] + french[half:] if p not in chosen][:LIMIT - len(chosen)]
-    return chosen[:LIMIT]
+        rank += 1
+
+    # French: stride over the sorted list to cover the dataset instead of
+    # only the first clips.
+    french = sorted(set(french))
+    stride = max(1, len(french) // max(1, LIMIT_FR))
+    chosen_fr = french[::stride][:LIMIT_FR]
+    print("chosen vctk=", len(chosen_en), "french=", len(chosen_fr))
+    return [(p, "en") for p in chosen_en] + [(p, "fr") for p in chosen_fr]
 
 
 def main() -> int:
@@ -71,6 +96,7 @@ def main() -> int:
     import torch
     import onnxruntime as ort
     from huggingface_hub import hf_hub_download
+    from vocos import Vocos
     from vocos.feature_extractors import MelSpectrogramFeatures
 
     files = find_audio()
@@ -107,7 +133,7 @@ def main() -> int:
     )
 
     manifest = []
-    for idx, source in enumerate(files):
+    for idx, (source, lang) in enumerate(files):
         try:
             try:
                 wav, sr = sf.read(source, dtype="float32", always_2d=False)
@@ -116,28 +142,34 @@ def main() -> int:
             if wav.ndim > 1:
                 wav = wav.mean(axis=1)
             wav = np.asarray(wav, dtype=np.float32)
-            if wav.size < 4800:
+            if wav.size < 48000:  # skip clips shorter than 1 s
                 continue
             peak = float(np.max(np.abs(wav)))
             if peak > 1:
                 wav = wav / peak
             wav = wav[: 48000 * 8]
-            uid = f"v{idx:02d}_" + source.stem.replace(" ", "_")
+            uid = f"{lang}{idx:04d}_" + source.stem.replace(" ", "_").replace("/", "_")
             wav16_path = wav16 / f"{uid}.wav"
             wav16k = librosa.resample(wav, orig_sr=sr, target_sr=16000)
             sf.write(wav16_path, wav16k, 16000)
-            manifest.append({"uid": uid, "source": str(source), "input_rate": sr})
+            manifest.append({"uid": uid, "source": str(source),
+                             "lang": lang, "input_rate": sr})
         except Exception as error:
             print("skip", source, repr(error))
     print("converted", len(manifest))
 
-    # BN extraction
+    # BN extraction (one JIT pass over the whole 16k folder).
     run([sys.executable, str(repo / "preprocess/extract_bn_80ms.py"),
          "--input_dir", str(wav16), "--output_dir", str(bns), "--device", "cpu"])
 
-    for item in manifest:
+    # xvector + raw 48k mel, with running stats for global normalization.
+    total_sum = 0.0
+    total_sumsq = 0.0
+    total_count = 0
+    first_uid = None
+    for item_idx, item in enumerate(manifest):
         uid = item["uid"]
-        wav, sr = sf.read(wav16 / f"{uid}.wav", dtype="float32", always_2d=False)
+        wav, _sr = sf.read(wav16 / f"{uid}.wav", dtype="float32", always_2d=False)
         wav = np.asarray(wav, dtype=np.float32)
         emb = speaker.run(None, {"wav": wav.reshape(1, -1).astype(np.float32)})[0][0]
         np.save(xvs / f"{uid}.npy", np.asarray(emb, dtype=np.float32))
@@ -150,14 +182,42 @@ def main() -> int:
         wav48 = np.asarray(wav48, dtype=np.float32)
         if src_sr != 48000:
             wav48 = librosa.resample(wav48, orig_sr=src_sr, target_sr=48000)
-        wav48 = np.asarray(wav48, dtype=np.float32)[: 48000 * 8]
+        wav48 = wav48[: 48000 * 8]
         peak = float(np.max(np.abs(wav48))) if wav48.size else 0.0
         if peak > 1:
             wav48 = wav48 / peak
         mel = mel_extractor(torch.from_numpy(wav48).unsqueeze(0)).squeeze(0).transpose(0, 1)
-        np.save(mels / f"{uid}.npy", mel.numpy().astype(np.float32))
-        print("features", uid, "bn", np.load(bns / f"{uid}.npy").shape,
-              "mel", np.load(mels / f"{uid}.npy").shape)
+        mel = mel.numpy().astype(np.float32)
+        np.save(mels / f"{uid}.npy", mel)
+        total_sum += float(np.sum(mel, dtype=np.float64))
+        total_sumsq += float(np.sum(mel.astype(np.float64) ** 2))
+        total_count += mel.size
+        if first_uid is None:
+            first_uid = uid
+        if item_idx < 48 or item_idx % 200 == 0:
+            print("features", uid, "bn", np.load(bns / f"{uid}.npy").shape,
+                  "mel", mel.shape, item["lang"])
+
+    mean = total_sum / max(1, total_count)
+    var = max(1e-12, total_sumsq / max(1, total_count) - mean * mean)
+    std = float(np.sqrt(var))
+    stats = {
+        "sample_rate": 48000,
+        "n_fft": 2048,
+        "hop_length": 256,
+        "n_mels": 128,
+        "log": "ln(clamp(mel, min=1e-7))",
+        "mean": float(mean),
+        "std": std,
+    }
+    print("mel stats", stats)
+    (FEAT / "mel_stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+
+    # Normalize the stored mel in place so the DiT trains on unit-scale data.
+    for path in sorted(mels.glob("*.npy")):
+        mel = np.load(path)
+        np.save(path, ((mel - mean) / std).astype(np.float32))
+    print("mel normalized")
 
     lines = []
     for item in manifest:
@@ -167,12 +227,30 @@ def main() -> int:
                 (xvs / f"{uid}.npy").exists()]):
             lines.append(f"{uid}|{bns / (uid + '.npy')}|{mels / (uid + '.npy')}|{xvs / (uid + '.npy')}")
     (FEAT / "train.list").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (FEAT / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (FEAT / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
+                                        encoding="utf-8")
+
+    # Sanity: denormalize and decode one mel with the 48k Vocos.
+    if first_uid:
+        raw = np.load(mels / f"{first_uid}.npy").astype(np.float32) * std + mean
+        vocoder = Vocos.from_pretrained("kittn/vocos-mel-48khz-alpha1").eval()
+        with torch.no_grad():
+            audio = vocoder.decode(torch.from_numpy(raw.T).unsqueeze(0))
+        wav_out = audio.squeeze().cpu().numpy()
+        sf.write(WORK / "check_48k.wav", wav_out, 48000)
+        print("check wav", wav_out.shape, float(np.max(np.abs(wav_out))))
+
     with zipfile.ZipFile(WORK / "features.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for path in FEAT.rglob("*"):
             if path.is_file():
                 archive.write(path, path.relative_to(FEAT.parent))
     print("done", len(lines), "lines", WORK / "features.zip")
+
+    # Keep the output mount small: the GPU kernel only needs the zip.
+    shutil.rmtree(FEAT, ignore_errors=True)
+    shutil.rmtree(wav16, ignore_errors=True)
+    shutil.rmtree(repo, ignore_errors=True)
+    print("cleaned working dirs")
     return 0
 
 
