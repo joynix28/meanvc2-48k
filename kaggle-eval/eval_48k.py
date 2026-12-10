@@ -179,7 +179,7 @@ def main() -> int:
              "--device", "cpu"])
         return np.load(WORK / "bn_out" / (wav16_path.stem + ".npy"))
 
-    def convert(source: Path, target: Path, name: str) -> dict:
+    def convert(source: Path, target: Path, name: str, steps: int = STEPS) -> dict:
         wav_src, sr_src = read_audio(source)
         wav_tgt, _ = read_audio(target)
         # BN and xvector at 16 kHz.
@@ -199,7 +199,7 @@ def main() -> int:
 
         torch.manual_seed(0)
         noise = torch.randn(1, mel_len, 128, device=device)
-        timesteps = torch.linspace(1.0, 0.0, STEPS + 1, device=device)
+        timesteps = torch.linspace(1.0, 0.0, steps + 1, device=device)
         collected = []
         kv = None
         offset = 0
@@ -209,7 +209,7 @@ def main() -> int:
             end = min(mid + BLOCK, mel_len)
             cond = bn_t[:, start:end]
             x = noise[:, start:end]
-            for i in range(STEPS):
+            for i in range(steps):
                 t = timesteps[i]
                 r = timesteps[i + 1]
                 t_tensor = torch.full((x.size(0),), t, device=device)
@@ -243,6 +243,8 @@ def main() -> int:
 
     results = []
     results.append(convert(picks["fr_source"], picks["fr_target"], "fr_to_fr"))
+    if STEPS != 1:
+        results.append(convert(picks["fr_source"], picks["fr_target"], "fr_to_fr_1step", steps=1))
     results.append(convert(picks["fr_source"], picks["en_target"], "fr_to_en"))
     results.append(convert(picks["en_source"], picks["en_target"], "en_to_en"))
     (WORK / "eval.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
