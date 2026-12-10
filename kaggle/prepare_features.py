@@ -28,6 +28,8 @@ FEAT = WORK / "features"
 INPUT = Path("/kaggle/input")
 LIMIT_EN = int(os.environ.get("LIMIT_EN", "800"))
 LIMIT_FR = int(os.environ.get("LIMIT_FR", "1600"))
+USE_MANIFEST = os.environ.get("USE_MANIFEST", "1") != "0"
+PART = os.environ.get("PART", "")
 
 
 def run(command):
@@ -41,11 +43,62 @@ def install():
          "huggingface_hub", "vocos"])
 
 
+def french_from_manifest():
+    """Balanced French selection from the Common Voice manifest."""
+    manifests = list(INPUT.rglob("manifest.jsonl"))
+    if not manifests:
+        return None
+    root = manifests[0].parent
+    clips = root / "clips"
+    by_speaker = defaultdict(list)
+    with manifests[0].open("r", encoding="utf-8") as handle:
+        for line in handle:
+            try:
+                item = json.loads(line)
+                duration = float(item.get("duration_s") or 0.0)
+            except Exception:
+                continue
+            if duration < 2.0 or duration > 8.0:
+                continue
+            name = item.get("path")
+            if not name:
+                continue
+            speaker = item.get("speaker_id")
+            if speaker is None:
+                speaker = item.get("client_id")
+            by_speaker[str(speaker)].append((duration, clips / name))
+    print("manifest speakers=", len(by_speaker))
+    for speaker in by_speaker:
+        by_speaker[speaker].sort(key=lambda pair: -pair[0])
+    speakers = sorted(by_speaker)
+    chosen = []
+    rank = 0
+    while len(chosen) < LIMIT_FR:
+        added = False
+        for speaker in speakers:
+            items = by_speaker[speaker]
+            if rank < len(items):
+                chosen.append(items[rank][1])
+                added = True
+                if len(chosen) >= LIMIT_FR:
+                    break
+        if not added:
+            break
+        rank += 1
+    print("manifest french chosen=", len(chosen))
+    return chosen
+
+
 def find_audio():
     """Collect VCTK + French paths, then sample them without clustering."""
-    vctk, french = [], []
-    for root, _dirs, files in os.walk(INPUT):
+    vctk = []
+    for root, dirs, files in os.walk(INPUT):
         root_l = root.lower()
+        # Never descend into the 673k-clip French folder when the manifest
+        # already gives direct paths.
+        if "common-voice" in root_l or root_l.endswith("/clips"):
+            dirs[:] = []
+            continue
         for name in files:
             if not name.lower().endswith((".wav", ".flac", ".mp3")):
                 continue
@@ -53,10 +106,7 @@ def find_audio():
             text = str(path).lower()
             if "vctk" in text or "wav48" in text:
                 vctk.append(path)
-            elif ("common_voice_fr" in text or "common-voice" in root_l
-                  or "french" in root_l or "/fr/" in text):
-                french.append(path)
-    print("found vctk=", len(vctk), "french=", len(french))
+    print("found vctk=", len(vctk))
 
     # VCTK: round-robin over speaker folders so we do not take 800 files
     # from the first three speakers.
@@ -79,11 +129,22 @@ def find_audio():
             break
         rank += 1
 
-    # French: stride over the sorted list to cover the dataset instead of
-    # only the first clips.
-    french = sorted(set(french))
-    stride = max(1, len(french) // max(1, LIMIT_FR))
-    chosen_fr = french[::stride][:LIMIT_FR]
+    chosen_fr = french_from_manifest() if USE_MANIFEST else None
+    if not chosen_fr:
+        # Fallback: walk the French clips and stride over them.
+        french = []
+        for root, dirs, files in os.walk(INPUT):
+            root_l = root.lower()
+            if "common-voice" not in root_l and "/fr/" not in root_l:
+                dirs[:] = []
+                continue
+            for name in files:
+                if name.lower().endswith(".mp3"):
+                    french.append(Path(root) / name)
+        print("found french=", len(french))
+        french = sorted(set(french))
+        stride = max(1, len(french) // max(1, LIMIT_FR))
+        chosen_fr = french[::stride][:LIMIT_FR]
     print("chosen vctk=", len(chosen_en), "french=", len(chosen_fr))
     return [(p, "en") for p in chosen_en] + [(p, "fr") for p in chosen_fr]
 
@@ -148,7 +209,7 @@ def main() -> int:
             if peak > 1:
                 wav = wav / peak
             wav = wav[: 48000 * 8]
-            uid = f"{lang}{idx:04d}_" + source.stem.replace(" ", "_").replace("/", "_")
+            uid = f"{PART}{lang}{idx:04d}_" + source.stem.replace(" ", "_").replace("/", "_")
             wav16_path = wav16 / f"{uid}.wav"
             wav16k = librosa.resample(wav, orig_sr=sr, target_sr=16000)
             sf.write(wav16_path, wav16k, 16000)
@@ -226,7 +287,8 @@ def main() -> int:
                 (mels / f"{uid}.npy").exists(),
                 (xvs / f"{uid}.npy").exists()]):
             lines.append(f"{uid}|{bns / (uid + '.npy')}|{mels / (uid + '.npy')}|{xvs / (uid + '.npy')}")
-    (FEAT / "train.list").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    list_name = "train.list" if not PART else f"train_part{PART}.list"
+    (FEAT / list_name).write_text("\n".join(lines) + "\n", encoding="utf-8")
     (FEAT / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
                                         encoding="utf-8")
 
