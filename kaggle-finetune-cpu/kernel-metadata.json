@@ -1,0 +1,13 @@
+{
+  "id": "sisijsh/meanvc2-48k-finetune-cpu",
+  "title": "MeanVC2 48k finetune CPU smoke",
+  "code_file": "finetune_dit.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": ["sisijsh/meanvc2-48k-features"]
+}
