@@ -226,6 +226,17 @@ def main() -> int:
         wav = vocoder.decode(raw.transpose(1, 2).float())
         out = WORK / f"{name}.wav"
         sf.write(out, wav.squeeze().cpu().numpy(), 48000)
+
+        # Reference files for listening: same content source and target voice.
+        src_out = WORK / f"{name}_source.wav"
+        sf.write(src_out, src48, 48000)
+        wav_tgt48, sr_tgt = read_audio(target)
+        if sr_tgt != 48000:
+            import librosa
+            wav_tgt48 = librosa.resample(wav_tgt48, orig_sr=sr_tgt, target_sr=48000)
+        tgt_out = WORK / f"{name}_target.wav"
+        sf.write(tgt_out, np.asarray(wav_tgt48, dtype=np.float32), 48000)
+
         return {"name": name, "source": str(source), "target": str(target),
                 "seconds": len(src48) / 48000, "out": str(out),
                 "peak": float(np.max(np.abs(wav.cpu().numpy())))}
