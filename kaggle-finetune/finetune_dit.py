@@ -85,6 +85,27 @@ def patch_sources():
         raise RuntimeError("NpyDataset pattern not found")
     dataset.write_text(text.replace(old, new, 1))
 
+    # Random crop instead of always training on the first seconds.
+    crop_old = """        # Truncate to min(bn_len, mel_len, max_len)
+        min_len = min(bn.shape[0], mel.shape[0], self.max_len)
+        features["bn"] = features["bn"][:min_len]
+        features["mel"] = features["mel"][:min_len]
+        features["inputs_length"] = torch.tensor(min_len).long()"""
+    crop_new = """        # Random crop so long utterances are seen over epochs instead of
+        # always training on their first seconds.
+        total = min(bn.shape[0], mel.shape[0])
+        min_len = min(total, self.max_len)
+        start = 0
+        if total > min_len:
+            start = int(torch.randint(0, total - min_len + 1, (1,)).item())
+        features["bn"] = features["bn"][start:start + min_len]
+        features["mel"] = features["mel"][start:start + min_len]
+        features["inputs_length"] = torch.tensor(min_len).long()"""
+    text = dataset.read_text()
+    if crop_old not in text:
+        raise RuntimeError("NpyDataset truncation pattern not found")
+    dataset.write_text(text.replace(crop_old, crop_new, 1))
+
     # 128 mel bins for the 48 kHz Vocos representation.
     config = REPO / "src/config/config_120ms_40ms.json"
     import json
