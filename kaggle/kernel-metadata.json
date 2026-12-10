@@ -7,7 +7,7 @@
   "is_private": true,
   "enable_gpu": true,
   "enable_internet": true,
-  "dataset_sources": ["pratt3000/vctk-corpus", "bryanpark/french-single-speaker-speech-dataset"],
+  "dataset_sources": ["pratt3000/vctk-corpus", "bryanpark/french-single-speaker-speech-dataset", "nat11n1/common-voice-fr-tts"],
   "competition_sources": [],
   "kernel_sources": []
 }

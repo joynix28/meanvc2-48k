@@ -38,13 +38,14 @@ def find_audio(limit: int = 12) -> list[Path]:
     for root, _dirs, files in os.walk(INPUT):
         root_l = root.lower()
         for name in files:
-            if not name.lower().endswith((".wav", ".flac")):
+            if not name.lower().endswith((".wav", ".flac", ".mp3")):
                 continue
             path = Path(root) / name
             text = str(path).lower()
             if "vctk" in text or "wav48" in text:
                 vctk.append(path)
-            elif "french" in root_l or "/fr/" in text:
+            elif ("french" in root_l or "/fr/" in text
+                  or "common_voice_fr" in text or "common-voice" in root_l):
                 french.append(path)
     print("found vctk=", len(vctk), "french=", len(french))
     chosen: list[Path] = []
@@ -90,7 +91,10 @@ def main() -> int:
 
     for index, path in enumerate(files):
         try:
-            wav, sr = sf.read(path, dtype="float32", always_2d=False)
+            try:
+                wav, sr = sf.read(path, dtype="float32", always_2d=False)
+            except Exception:
+                wav, sr = librosa.load(str(path), sr=None, mono=False)
             if wav.ndim > 1:
                 wav = wav.mean(axis=1)
             if sr != 48000:
@@ -98,6 +102,10 @@ def main() -> int:
             wav = np.asarray(wav, dtype=np.float32)
             if wav.size < 4800:
                 continue
+            wav = np.asarray(wav, dtype=np.float32)
+            peak = float(np.max(np.abs(wav))) if wav.size else 0.0
+            if peak > 1.0:
+                wav = wav / peak
             wav = wav[: 48000 * 6]  # 6 s max for a smoke test
 
             wav_t = torch.from_numpy(wav).unsqueeze(0).to(device)
@@ -107,6 +115,9 @@ def main() -> int:
             with torch.no_grad():
                 audio = vocoder.decode(mel_t).squeeze().cpu().numpy()
             audio = np.asarray(audio, dtype=np.float32)
+            peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+            if peak > 1.0:
+                audio = audio / peak
             out_wav = OUT / f"{index:02d}_{path.stem}.wav"
             sf.write(out_wav, audio, 48000)
             manifest.append({
