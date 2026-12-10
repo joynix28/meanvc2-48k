@@ -212,6 +212,7 @@ def main() -> int:
     }
     print("mel stats", stats)
     (FEAT / "mel_stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    (WORK / "mel_stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
 
     # Normalize the stored mel in place so the DiT trains on unit-scale data.
     for path in sorted(mels.glob("*.npy")):
@@ -250,6 +251,7 @@ def main() -> int:
     shutil.rmtree(FEAT, ignore_errors=True)
     shutil.rmtree(wav16, ignore_errors=True)
     shutil.rmtree(repo, ignore_errors=True)
+    speaker_path.unlink(missing_ok=True)
     print("cleaned working dirs")
     return 0
 

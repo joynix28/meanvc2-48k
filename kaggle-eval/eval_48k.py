@@ -54,9 +54,17 @@ def find_first(pattern: str) -> Path:
 
 def load_mel_stats() -> dict:
     matches = list(INPUT.rglob("mel_stats.json"))
-    if not matches:
-        raise RuntimeError("mel_stats.json not found")
-    return json.loads(matches[0].read_text())
+    if matches:
+        return json.loads(matches[0].read_text())
+    for zpath in INPUT.rglob("features.zip"):
+        try:
+            with zipfile.ZipFile(zpath) as archive:
+                for name in archive.namelist():
+                    if name.endswith("mel_stats.json"):
+                        return json.loads(archive.read(name))
+        except zipfile.BadZipFile:
+            continue
+    raise RuntimeError("mel_stats.json not found")
 
 
 def load_train_stems() -> set[str]:
