@@ -46,6 +46,8 @@ def extract_features():
         archive.extractall(WORK)
     if not (FEATURES / "train.list").is_file():
         raise RuntimeError("features/train.list missing after unzip")
+    if not (FEATURES / "mel_stats.json").is_file():
+        raise RuntimeError("features/mel_stats.json missing: wrong features version")
     print("features lines:", len((FEATURES / "train.list").read_text().splitlines()))
 
 
