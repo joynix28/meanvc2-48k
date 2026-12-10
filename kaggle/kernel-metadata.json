@@ -1,0 +1,13 @@
+{
+  "id": "sisijsh/meanvc2-48k-prep",
+  "title": "MeanVC2 48k prep",
+  "code_file": "prepare_48k.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["pratt3000/vctk-corpus"],
+  "competition_sources": [],
+  "kernel_sources": []
+}
