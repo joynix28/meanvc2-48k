@@ -1,0 +1,13 @@
+{
+  "id": "sisijsh/meanvc2-48k-probe",
+  "title": "MeanVC2 48k dataset probe",
+  "code_file": "probe.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": false,
+  "dataset_sources": ["nat11n1/common-voice-fr-tts"],
+  "competition_sources": [],
+  "kernel_sources": []
+}
