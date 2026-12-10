@@ -31,28 +31,29 @@ def install():
 
 
 def find_audio(limit: int = 12) -> list[Path]:
-    candidates: list[Path] = []
+    # Scan both mounted datasets completely: the French dataset is not in the
+    # first N files seen by os.walk, so do not stop early.
+    vctk: list[Path] = []
+    french: list[Path] = []
     for root, _dirs, files in os.walk(INPUT):
+        root_l = root.lower()
         for name in files:
-            if name.lower().endswith((".wav", ".flac")):
-                candidates.append(Path(root) / name)
-                if len(candidates) >= limit * 4:
-                    break
-        if len(candidates) >= limit * 4:
-            break
-    if not candidates:
-        raise RuntimeError("No WAV/FLAC found under /kaggle/input")
-    # Prefer files whose path contains wav48 (original 48 kHz VCTK).
-    vctk = [p for p in candidates if "vctk" in str(p).lower() or "wav48" in str(p).lower()]
-    french = [p for p in candidates if "french" in str(p).lower() or "/fr/" in str(p).lower()]
-    chosen = []
-    if vctk:
-        chosen += vctk[: max(1, limit // 2)]
-    if french:
-        chosen += french[: max(1, limit // 2)]
-    if not chosen:
-        chosen = candidates[:limit]
-    # Keep unique paths and cap the total.
+            if not name.lower().endswith((".wav", ".flac")):
+                continue
+            path = Path(root) / name
+            text = str(path).lower()
+            if "vctk" in text or "wav48" in text:
+                vctk.append(path)
+            elif "french" in root_l or "/fr/" in text:
+                french.append(path)
+    print("found vctk=", len(vctk), "french=", len(french))
+    chosen: list[Path] = []
+    half = max(1, limit // 2)
+    chosen += vctk[:half]
+    chosen += french[:half]
+    if len(chosen) < limit:
+        extra = [p for p in vctk[half:] + french[half:] if p not in chosen]
+        chosen += extra[: limit - len(chosen)]
     seen = set()
     unique = []
     for path in chosen:
