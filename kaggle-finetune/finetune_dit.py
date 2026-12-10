@@ -23,9 +23,9 @@ REPO = WORK / "MeanVC2"
 FEATURES = WORK / "features"
 
 
-def run(command):
+def run(command, cwd=None):
     print("+", " ".join(map(str, command)))
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, cwd=cwd)
 
 
 def install():
@@ -192,7 +192,7 @@ def main() -> int:
         "--exp-name", "meanvc2_48k_smoke",
         "--result-dir", str(WORK / "results"),
     ]
-    run(command)
+    run(command, cwd=REPO)
     checkpoint_dir = REPO / "ckpts/vc/meanvc2_48k_smoke"
     print("checkpoint dir:", checkpoint_dir)
     if checkpoint_dir.exists():
