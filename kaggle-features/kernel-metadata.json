@@ -1,0 +1,13 @@
+{
+  "id": "sisijsh/meanvc2-48k-features",
+  "title": "MeanVC2 48k features",
+  "code_file": "prepare_features.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": true,
+  "dataset_sources": ["pratt3000/vctk-corpus", "nat11n1/common-voice-fr-tts"],
+  "competition_sources": [],
+  "kernel_sources": []
+}
