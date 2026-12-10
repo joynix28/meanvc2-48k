@@ -100,14 +100,20 @@ def patch_sources():
     trainer_text = trainer_text.replace("from src.eval.cer import process_one, load_zh_model\n", "")
     trainer_text = trainer_text.replace("import zhconv\n", "")
     stubs = (
+        "\n"
         "def init_model(*args, **kwargs):\n"
         "    raise RuntimeError('validation disabled in smoke training')\n\n"
         "def process_one(*args, **kwargs):\n"
         "    raise RuntimeError('validation disabled in smoke training')\n\n"
         "def load_zh_model(*args, **kwargs):\n"
-        "    raise RuntimeError('validation disabled in smoke training')\n\n"
+        "    raise RuntimeError('validation disabled in smoke training')\n"
     )
-    trainer.write_text(stubs + trainer_text)
+    trainer_text = trainer_text.replace(
+        "from __future__ import annotations\n",
+        "from __future__ import annotations\n" + stubs,
+        1,
+    )
+    trainer.write_text(trainer_text)
 
     # Load the 16 kHz pretrained weights; the two mel-width layers are
     # intentionally reinitialized (80 -> 128 bins).
