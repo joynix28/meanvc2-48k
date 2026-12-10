@@ -1,0 +1,13 @@
+{
+  "id": "sisijsh/meanvc2-48k-finetune",
+  "title": "MeanVC2 48k finetune",
+  "code_file": "finetune_dit.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": ["sisijsh/meanvc2-48k-features"]
+}
