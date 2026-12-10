@@ -91,6 +91,24 @@ def patch_sources():
     data["model"]["mel_dim"] = 128
     config.write_text(json.dumps(data, indent=4))
 
+    # The validation evaluator pulls jiwer, funasr and zhon at import time.
+    # This smoke fine-tune does not run validation (step < 10000), so stub
+    # those imports instead of installing the whole evaluation stack.
+    trainer = REPO / "src/model/trainer.py"
+    trainer_text = trainer.read_text()
+    trainer_text = trainer_text.replace("from src.eval.verification import init_model\n", "")
+    trainer_text = trainer_text.replace("from src.eval.cer import process_one, load_zh_model\n", "")
+    trainer_text = trainer_text.replace("import zhconv\n", "")
+    stubs = (
+        "def init_model(*args, **kwargs):\n"
+        "    raise RuntimeError('validation disabled in smoke training')\n\n"
+        "def process_one(*args, **kwargs):\n"
+        "    raise RuntimeError('validation disabled in smoke training')\n\n"
+        "def load_zh_model(*args, **kwargs):\n"
+        "    raise RuntimeError('validation disabled in smoke training')\n\n"
+    )
+    trainer.write_text(stubs + trainer_text)
+
     # Load the 16 kHz pretrained weights; the two mel-width layers are
     # intentionally reinitialized (80 -> 128 bins).
     train = REPO / "src/train/train.py"
