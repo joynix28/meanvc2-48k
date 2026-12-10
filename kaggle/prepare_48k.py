@@ -43,9 +43,24 @@ def find_audio(limit: int = 12) -> list[Path]:
     if not candidates:
         raise RuntimeError("No WAV/FLAC found under /kaggle/input")
     # Prefer files whose path contains wav48 (original 48 kHz VCTK).
-    high = [p for p in candidates if "wav48" in str(p).lower()]
-    chosen = (high or candidates)[:limit]
-    return chosen
+    vctk = [p for p in candidates if "vctk" in str(p).lower() or "wav48" in str(p).lower()]
+    french = [p for p in candidates if "french" in str(p).lower() or "/fr/" in str(p).lower()]
+    chosen = []
+    if vctk:
+        chosen += vctk[: max(1, limit // 2)]
+    if french:
+        chosen += french[: max(1, limit // 2)]
+    if not chosen:
+        chosen = candidates[:limit]
+    # Keep unique paths and cap the total.
+    seen = set()
+    unique = []
+    for path in chosen:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique[:limit]
 
 
 def main() -> int:
@@ -55,6 +70,7 @@ def main() -> int:
     import soundfile as sf
     import torch
     from vocos import Vocos
+    from vocos.feature_extractors import MelSpectrogramFeatures
 
     files = find_audio()
     print("selected", len(files), "files")
@@ -63,6 +79,12 @@ def main() -> int:
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     vocoder = Vocos.from_pretrained("kittn/vocos-mel-48khz-alpha1").to(device).eval()
+    # Same feature extractor as the pretrained 48 kHz Vocos config. Do not use
+    # librosa defaults: its Slaney area normalization differs from torchaudio.
+    mel_extractor = MelSpectrogramFeatures(
+        sample_rate=48000, n_fft=2048, hop_length=256,
+        n_mels=128, padding="center",
+    ).to(device)
     manifest = []
 
     for index, path in enumerate(files):
@@ -77,14 +99,10 @@ def main() -> int:
                 continue
             wav = wav[: 48000 * 6]  # 6 s max for a smoke test
 
-            # Match the pretrained Vocos config: 128 bins, n_fft 2048,
-            # hop 256, center padding, power=1.
-            mel = librosa.feature.melspectrogram(
-                y=wav, sr=48000, n_fft=2048, hop_length=256,
-                n_mels=128, fmin=0, fmax=24000, power=1.0, center=True,
-            )
-            mel = np.log(np.clip(mel, 1e-5, None)).astype(np.float32)
-            mel_t = torch.from_numpy(mel).unsqueeze(0).to(device)
+            wav_t = torch.from_numpy(wav).unsqueeze(0).to(device)
+            with torch.no_grad():
+                mel_t = mel_extractor(wav_t)
+            mel = mel_t.squeeze(0).cpu().numpy()
             with torch.no_grad():
                 audio = vocoder.decode(mel_t).squeeze().cpu().numpy()
             audio = np.asarray(audio, dtype=np.float32)
