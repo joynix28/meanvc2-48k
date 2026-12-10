@@ -78,3 +78,20 @@ until the audio is measured and listened to.
 - Pretrained 48 kHz Vocos `kittn/vocos-mel-48khz-alpha1`: MIT.
 - VCTK: see the dataset license/terms on Kaggle and the VCTK page.
 - No model weights are committed here.
+
+## First Kaggle result (prep kernel)
+
+Kernel: <https://www.kaggle.com/code/sisijsh/meanvc2-48k-prep>
+
+Status: **completed**.
+
+- 12 VCTK 48 kHz WAV files selected under
+  `/kaggle/input/.../VCTK-Corpus/wav48`;
+- 128-bin mel extracted at 48 kHz;
+- pretrained `kittn/vocos-mel-48khz-alpha1` loaded;
+- 12 output WAV files generated at 48 kHz;
+- manifest: `meanvc2-48k-prep/manifest.json` in the kernel output.
+
+This proves the Kaggle data + 48 kHz vocoder path, not the full MeanVC2
+conversion model. The DiT fine-tune and the 48 kHz model export are the next
+milestones.
