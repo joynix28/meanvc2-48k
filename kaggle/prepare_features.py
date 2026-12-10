@@ -23,7 +23,7 @@ from pathlib import Path
 WORK = Path("/kaggle/working")
 FEAT = WORK / "features"
 INPUT = Path("/kaggle/input")
-LIMIT = int(os.environ.get("LIMIT", "12"))
+LIMIT = int(os.environ.get("LIMIT", "64"))
 
 
 def run(command):
@@ -142,13 +142,14 @@ def main() -> int:
         emb = speaker.run(None, {"wav": wav.reshape(1, -1).astype(np.float32)})[0][0]
         np.save(xvs / f"{uid}.npy", np.asarray(emb, dtype=np.float32))
         try:
-            wav48, _ = sf.read(item["source"], dtype="float32", always_2d=False)
+            wav48, src_sr = sf.read(item["source"], dtype="float32", always_2d=False)
         except Exception:
-            wav48, _ = librosa.load(str(item["source"]), sr=None, mono=False)
+            wav48, src_sr = librosa.load(str(item["source"]), sr=None, mono=False)
         if wav48.ndim > 1:
             wav48 = wav48.mean(axis=1)
-        if sr != 48000:
-            wav48 = librosa.resample(np.asarray(wav48, dtype=np.float32), orig_sr=sr, target_sr=48000)
+        wav48 = np.asarray(wav48, dtype=np.float32)
+        if src_sr != 48000:
+            wav48 = librosa.resample(wav48, orig_sr=src_sr, target_sr=48000)
         wav48 = np.asarray(wav48, dtype=np.float32)[: 48000 * 8]
         peak = float(np.max(np.abs(wav48))) if wav48.size else 0.0
         if peak > 1:
