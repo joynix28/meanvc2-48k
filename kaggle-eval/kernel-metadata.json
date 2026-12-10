@@ -1,0 +1,13 @@
+{
+  "id": "sisijsh/meanvc2-48k-eval",
+  "title": "MeanVC2 48k eval",
+  "code_file": "eval_48k.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["pratt3000/vctk-corpus", "nat11n1/common-voice-fr-tts"],
+  "competition_sources": [],
+  "kernel_sources": ["sisijsh/meanvc2-48k-finetune", "sisijsh/meanvc2-48k-features"]
+}
