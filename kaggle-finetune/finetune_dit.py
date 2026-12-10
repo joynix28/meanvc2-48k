@@ -125,8 +125,13 @@ def patch_sources():
     if pretrained:
         from safetensors.torch import load_file
         weights = load_file(pretrained)
-        missing, unexpected = model.load_state_dict(weights, strict=False)
-        print("pretrained loaded; missing", len(missing), "unexpected", len(unexpected))
+        # Mel-width layers change 80 -> 128 bins; reinitialize them instead
+        # of letting PyTorch raise a size-mismatch error.
+        skip = {"input_embed.proj.weight", "proj_out.weight", "proj_out.bias"}
+        filtered = {k: v for k, v in weights.items() if k not in skip}
+        missing, unexpected = model.load_state_dict(filtered, strict=False)
+        print("pretrained loaded; missing", len(missing), "unexpected", len(unexpected),
+              "skipped", sorted(skip))
 '''
     if needle not in text:
         raise RuntimeError("train.py model creation pattern not found")
